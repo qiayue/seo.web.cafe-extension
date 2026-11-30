@@ -156,6 +156,10 @@ test("Ahrefs resends only temporary receipt failures with the same request body"
     new Response(JSON.stringify({ ok: true, status: "received" })),
     new Response("Invalid response"),
     new Response(JSON.stringify({ ok: true, status: "received" })),
+    new Response(JSON.stringify({ ok: true })),
+    new Response(JSON.stringify({ ok: true, status: "authorized" })),
+    new Response(JSON.stringify({ ok: true, status: "authorized" })),
+    new Response(JSON.stringify({ ok: true, status: "received" })),
     new Response(JSON.stringify({ ok: false, error: "cancelled" }), { status: 409 }),
   ];
   const send = runInNewContext(api + receipt + "sendAhrefsReceipt", {
@@ -173,6 +177,12 @@ test("Ahrefs resends only temporary receipt failures with the same request body"
   assert.equal((await send(request, body)).status, "received");
   assert.equal(requestBodies.length, 5);
   assert.equal(new Set(requestBodies).size, 1);
+  assert.equal((await send(request, { stage: "ahrefs_authorize", report_id: "comment" })).status, "authorized");
+  assert.equal(requestBodies.length, 7);
+  assert.equal(requestBodies[5], requestBodies[6]);
+  assert.equal((await send(request, body)).status, "received");
+  assert.equal(requestBodies.length, 9);
+  assert.equal(requestBodies[7], requestBodies[8]);
   await assert.rejects(send(request, body), /cancelled/);
-  assert.equal(requestBodies.length, 6);
+  assert.equal(requestBodies.length, 10);
 });

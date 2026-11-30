@@ -1145,9 +1145,20 @@ function agentApi(method, body, supportsAhrefsBacklinks) {
           agentStatus({ error: "配对这个插件的账号不是管理员，已断开远程任务", at: Date.now() });
           throw new Error("unpaired");
         }
-        if (method === "POST" && typeof body?.stage === "string" && body.stage.startsWith("ahrefs_") &&
-            (res.status === 408 || res.status >= 500 || (res.ok && typeof j?.ok !== "boolean"))) {
-          throw new Error("NEW 暂时无法确认 Ahrefs 回执（HTTP " + res.status + "）");
+        if (method === "POST" && typeof body?.stage === "string" && body.stage.startsWith("ahrefs_")) {
+          const expected = {
+            ahrefs_authorize: ["authorized", "received", "deferred"],
+            ahrefs_report: ["received", "resuming", "done"],
+            ahrefs_pause: ["deferred"],
+            ahrefs_finish: ["done"],
+          }[body.stage];
+          const valid = j?.ok === false || (j?.ok === true && expected?.includes(j.status));
+          if (res.status === 408 || res.status >= 500 || (res.ok && !valid)) {
+            throw new Error("NEW 暂时无法确认 Ahrefs 回执（HTTP " + res.status + "）");
+          }
+          if (!res.ok && j?.ok === true) {
+            return { ok: false, error: "NEW 未接受 Ahrefs 回执（HTTP " + res.status + "）" };
+          }
         }
         return j;
       });
