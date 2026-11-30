@@ -29,11 +29,12 @@
 //
 // MV3 的 service worker 随时可能被浏览器回收：进行中的取数任务存在 chrome.storage.session 里，不放内存。
 // 超时用 setTimeout，worker 被回收就丢了——对话页那边自己也有 60 秒的超时兜底，不会干等。
-importScripts("lib/trends-parse.js", "lib/ahrefs-parse.js", "lib/page-read.js", "lib/agent-jobs.js", "lib/similarweb-nodes.js");
+importScripts("lib/trends-parse.js", "lib/ahrefs-parse.js", "lib/page-read.js", "lib/agent-jobs.js", "lib/similarweb-nodes.js", "lib/ahrefs-backlink-job.js");
 var P = self.GefeiTrendsParse;
 var A = self.GefeiAhrefsParse;
 var R = self.GefeiPageRead;
 var G = self.GefeiAgentJobs;
+var AB = self.GefeiAhrefsBacklinkJob;
 
 var SITE_ORIGIN = "https://seo.web.cafe";
 var JOB_TIMEOUT_MS = 45000;     // 页面那边 60 秒放弃，这里先放弃、把原因说清楚
@@ -1127,21 +1128,37 @@ function agentSetup() {
 function agentStatus(patch) {
   return chrome.storage.local.get("agentStatus").then(function (r) { return chrome.storage.local.set({ agentStatus: Object.assign({}, r.agentStatus || {}, patch) }); });
 }
-function agentApi(method, body) {
+function agentApi(method, body, supportsAhrefsBacklinks) {
   return agentConf().then(function (c) {
     if (!c.token) throw new Error("还没连接 new.web.cafe");
     return fetch(c.server + "/api/ext-agent/jobs", {
       method: method, cache: "no-store",
-      headers: Object.assign({ Authorization: "Bearer " + c.token, "X-Ext-Version": chrome.runtime.getManifest().version }, body ? { "Content-Type": "application/json" } : {}),
+      headers: Object.assign({ Authorization: "Bearer " + c.token, "X-Ext-Version": chrome.runtime.getManifest().version }, body ? { "Content-Type": "application/json" } : {},
+        supportsAhrefsBacklinks ? { "X-Ext-Ahrefs-Backlinks": "1", "X-Ext-Ahrefs-Gate": "1" } : {}),
       body: body ? JSON.stringify(body) : undefined,
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (j) {
         if (res.status === 401) { agentStatus({ error: "令牌失效了（在 new.web.cafe 被断开，或者重新配对过）：到 new.web.cafe 后台「插件任务」重新连接", at: Date.now() }); throw new Error("unpaired"); }
         if (res.status === 403) {
           // 配对的账号不再是管理员：清掉令牌，闹钟随之撤掉（storage.onChanged → agentSetup），侧边栏这一块也收起来
-          chrome.storage.local.remove(["agentToken", "agentAccount"]).catch(function () {});
+          chrome.storage.local.remove(["agentToken", "agentAccount", "agentAhrefsOn"]).catch(function () {});
           agentStatus({ error: "配对这个插件的账号不是管理员，已断开远程任务", at: Date.now() });
           throw new Error("unpaired");
+        }
+        if (method === "POST" && typeof body?.stage === "string" && body.stage.startsWith("ahrefs_")) {
+          const expected = {
+            ahrefs_authorize: ["authorized", "received", "deferred"],
+            ahrefs_report: ["received", "resuming", "done"],
+            ahrefs_pause: ["deferred"],
+            ahrefs_finish: ["done"],
+          }[body.stage];
+          const valid = j?.ok === false || (j?.ok === true && expected?.includes(j.status));
+          if (res.status === 408 || res.status >= 500 || (res.ok && !valid)) {
+            throw new Error("NEW 暂时无法确认 Ahrefs 回执（HTTP " + res.status + "）");
+          }
+          if (!res.ok && j?.ok === true) {
+            return { ok: false, error: "NEW 未接受 Ahrefs 回执（HTTP " + res.status + "）" };
+          }
         }
         return j;
       });
@@ -1187,19 +1204,70 @@ function agentDone(requestId, result) {
     });
   });
 }
+async function agentAhrefsOrigin() {
+  const settings = await chrome.storage.local.get(["agentToken", "agentOn", "agentAhrefsOn"]);
+  if (!settings.agentToken || settings.agentOn === false || settings.agentAhrefsOn !== true) return "";
+  const base = await ahrefsBase();
+  const origin = new URL(base).origin;
+  return origin.startsWith("https://") &&
+    await chrome.permissions.contains({ origins: [origin + "/*"] }).catch(() => false) ? origin : "";
+}
+
+async function sendAhrefsReceipt(job, receipt) {
+  const payload = Object.assign({ requestId: job.requestId, batch_id: job.batch_id }, receipt);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let reply;
+    try { reply = await agentApi("POST", payload); }
+    catch (error) {
+      if (error?.message === "unpaired" || attempt === 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+      continue;
+    }
+    if (reply?.ok === true) return reply;
+    throw new Error(reply?.error || "NEW 未确认收到 Ahrefs 回执");
+  }
+}
+
+async function startAhrefsRemoteJob(raw, origin) {
+  try {
+    let job;
+    try { job = AB.normalize(raw, origin); }
+    catch (error) {
+      await sendAhrefsReceipt(raw, { stage: "ahrefs_pause", reason: "report", detail: String(error?.message || error) });
+      throw error;
+    }
+    const reply = await AB.run(chrome, job, receipt => sendAhrefsReceipt(job, receipt),
+      async () => await agentAhrefsOrigin() === job.origin);
+    await agentStatus({ lastDone: { id: job.requestId, ok: reply.status === "done" || reply.status === "resuming",
+      error: reply.status === "deferred" ? "Ahrefs 暂缓待续" : "", at: Date.now() } });
+  } catch (error) {
+    await agentStatus({ lastDone: { id: raw.requestId, ok: false,
+      error: String(error?.message || error).slice(0, 160), at: Date.now() } });
+  } finally {
+    const { agentRunning } = await chrome.storage.session.get("agentRunning");
+    if (agentRunning?.id === raw.requestId) await chrome.storage.session.remove("agentRunning");
+  }
+}
+
 var polling = false;
 function agentPoll(force) {
   if (polling) return Promise.resolve();
   polling = true;
   return agentConf().then(function (c) {
     if (!c.token || !c.on) return;
-    return chrome.storage.session.get(["agentRunning", "agentNextAt"]).then(function (r) {
+    return chrome.storage.session.get(["agentRunning", "agentNextAt"]).then(async function (r) {
       if (r.agentRunning && Date.now() - r.agentRunning.at < AGENT_STUCK_MS) return; // 手上还有一张没做完
       if (!force && r.agentNextAt && Date.now() < r.agentNextAt) return; // 上一张刚做完，歇一会儿再领
-      return agentApi("GET").then(function (j) {
+      const ahrefsOrigin = await agentAhrefsOrigin();
+      return agentApi("GET", undefined, Boolean(ahrefsOrigin)).then(async function (j) {
         agentStatus({ at: Date.now(), error: j && j.ok === false ? String(j.error || "领任务失败") : "" });
         var job = j && j.ok && Array.isArray(j.jobs) ? j.jobs[0] : null;
         if (!job) return;
+        if (job.kind === AB.KIND) {
+          await chrome.storage.session.set({ agentRunning: { id: job.requestId, at: Date.now() } });
+          await agentStatus({ current: { id: job.requestId, kind: job.kind, at: Date.now() } });
+          return startAhrefsRemoteJob(job, ahrefsOrigin);
+        }
         return siteBases().then(function (bases) {
           var msg;
           try { msg = G.normAgentJob(job, bases); }
@@ -1220,6 +1288,7 @@ agentSetup().then(function (on) { if (on) agentPoll(); });
 chrome.storage.onChanged.addListener(function (changes, area) {
   if (area !== "local") return;
   if (changes.agentToken || changes.agentOn) agentSetup().then(function (on) { if (on) agentPoll(); });
+  else if (changes.agentAhrefsOn?.newValue === true) agentPoll();
   var siteKeys = Object.keys(G.SITES).map(function (k) { return G.SITES[k].storeKey; });
   if (siteKeys.some(function (k) { return changes[k]; })) ensureCaptureScripts();
 });
@@ -1288,7 +1357,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) { return { status: res.status, j: j }; }); })
       .then(function (r) {
         if (!(r.status === 200 && r.j && r.j.ok && r.j.admin)) throw new Error(r.status === 403 ? "这个账号不是管理员，远程任务只给管理员用" : (r.j && r.j.error) || "new.web.cafe 没认这个令牌（" + r.status + "）");
-        return chrome.storage.local.set({ agentToken: tok, agentOn: true, agentServer: sender.origin, agentAccount: String(r.j.name || "").slice(0, 40), agentStatus: { pairedAt: Date.now() } });
+        return chrome.storage.local.set({ agentToken: tok, agentOn: true, agentAhrefsOn: false, agentServer: sender.origin, agentAccount: String(r.j.name || "").slice(0, 40), agentStatus: { pairedAt: Date.now() } });
       })
       .then(function () { sendResponse({ ok: true }); }, function (e) { sendResponse({ ok: false, error: String((e && e.message) || e) }); });
     return true;
