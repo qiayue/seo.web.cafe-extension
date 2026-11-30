@@ -1141,9 +1141,13 @@ function agentApi(method, body, supportsAhrefsBacklinks) {
         if (res.status === 401) { agentStatus({ error: "令牌失效了（在 new.web.cafe 被断开，或者重新配对过）：到 new.web.cafe 后台「插件任务」重新连接", at: Date.now() }); throw new Error("unpaired"); }
         if (res.status === 403) {
           // 配对的账号不再是管理员：清掉令牌，闹钟随之撤掉（storage.onChanged → agentSetup），侧边栏这一块也收起来
-          chrome.storage.local.remove(["agentToken", "agentAccount"]).catch(function () {});
+          chrome.storage.local.remove(["agentToken", "agentAccount", "agentAhrefsOn"]).catch(function () {});
           agentStatus({ error: "配对这个插件的账号不是管理员，已断开远程任务", at: Date.now() });
           throw new Error("unpaired");
+        }
+        if (method === "POST" && typeof body?.stage === "string" && body.stage.startsWith("ahrefs_") &&
+            (res.status === 408 || res.status >= 500 || (res.ok && typeof j?.ok !== "boolean"))) {
+          throw new Error("NEW 暂时无法确认 Ahrefs 回执（HTTP " + res.status + "）");
         }
         return j;
       });
@@ -1190,6 +1194,8 @@ function agentDone(requestId, result) {
   });
 }
 async function agentAhrefsOrigin() {
+  const settings = await chrome.storage.local.get(["agentToken", "agentOn", "agentAhrefsOn"]);
+  if (!settings.agentToken || settings.agentOn === false || settings.agentAhrefsOn !== true) return "";
   const base = await ahrefsBase();
   const origin = new URL(base).origin;
   return origin.startsWith("https://") &&
@@ -1219,7 +1225,8 @@ async function startAhrefsRemoteJob(raw, origin) {
       await sendAhrefsReceipt(raw, { stage: "ahrefs_pause", reason: "report", detail: String(error?.message || error) });
       throw error;
     }
-    const reply = await AB.run(chrome, job, receipt => sendAhrefsReceipt(job, receipt));
+    const reply = await AB.run(chrome, job, receipt => sendAhrefsReceipt(job, receipt),
+      async () => await agentAhrefsOrigin() === job.origin);
     await agentStatus({ lastDone: { id: job.requestId, ok: reply.status === "done" || reply.status === "resuming",
       error: reply.status === "deferred" ? "Ahrefs 暂缓待续" : "", at: Date.now() } });
   } catch (error) {
@@ -1270,6 +1277,7 @@ agentSetup().then(function (on) { if (on) agentPoll(); });
 chrome.storage.onChanged.addListener(function (changes, area) {
   if (area !== "local") return;
   if (changes.agentToken || changes.agentOn) agentSetup().then(function (on) { if (on) agentPoll(); });
+  else if (changes.agentAhrefsOn?.newValue === true) agentPoll();
   var siteKeys = Object.keys(G.SITES).map(function (k) { return G.SITES[k].storeKey; });
   if (siteKeys.some(function (k) { return changes[k]; })) ensureCaptureScripts();
 });
@@ -1338,7 +1346,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) { return { status: res.status, j: j }; }); })
       .then(function (r) {
         if (!(r.status === 200 && r.j && r.j.ok && r.j.admin)) throw new Error(r.status === 403 ? "这个账号不是管理员，远程任务只给管理员用" : (r.j && r.j.error) || "new.web.cafe 没认这个令牌（" + r.status + "）");
-        return chrome.storage.local.set({ agentToken: tok, agentOn: true, agentServer: sender.origin, agentAccount: String(r.j.name || "").slice(0, 40), agentStatus: { pairedAt: Date.now() } });
+        return chrome.storage.local.set({ agentToken: tok, agentOn: true, agentAhrefsOn: false, agentServer: sender.origin, agentAccount: String(r.j.name || "").slice(0, 40), agentStatus: { pairedAt: Date.now() } });
       })
       .then(function () { sendResponse({ ok: true }); }, function (e) { sendResponse({ ok: false, error: String((e && e.message) || e) }); });
     return true;
