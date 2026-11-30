@@ -1134,7 +1134,7 @@ function agentApi(method, body, supportsAhrefsBacklinks) {
     return fetch(c.server + "/api/ext-agent/jobs", {
       method: method, cache: "no-store",
       headers: Object.assign({ Authorization: "Bearer " + c.token, "X-Ext-Version": chrome.runtime.getManifest().version }, body ? { "Content-Type": "application/json" } : {},
-        supportsAhrefsBacklinks ? { "X-Ext-Ahrefs-Backlinks": "1" } : {}),
+        supportsAhrefsBacklinks ? { "X-Ext-Ahrefs-Backlinks": "1", "X-Ext-Ahrefs-Gate": "1" } : {}),
       body: body ? JSON.stringify(body) : undefined,
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (j) {
@@ -1220,7 +1220,7 @@ async function startAhrefsRemoteJob(raw, origin) {
       throw error;
     }
     const reply = await AB.run(chrome, job, receipt => sendAhrefsReceipt(job, receipt));
-    await agentStatus({ lastDone: { id: job.requestId, ok: reply.status === "done",
+    await agentStatus({ lastDone: { id: job.requestId, ok: reply.status === "done" || reply.status === "resuming",
       error: reply.status === "deferred" ? "Ahrefs 暂缓待续" : "", at: Date.now() } });
   } catch (error) {
     await agentStatus({ lastDone: { id: raw.requestId, ok: false,
