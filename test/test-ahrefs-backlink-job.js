@@ -161,6 +161,7 @@ test("Ahrefs resends only temporary receipt failures with the same request body"
     new Response(JSON.stringify({ ok: true, status: "authorized" })),
     new Response(JSON.stringify({ ok: true, status: "received" })),
     new Response(JSON.stringify({ ok: false, error: "cancelled" }), { status: 409 }),
+    new Response(JSON.stringify({ ok: "false", status: "received", error: "invalid receipt flag" }), { status: 409 }),
   ];
   const send = runInNewContext(api + receipt + "sendAhrefsReceipt", {
     agentConf: async () => ({ token: "local-fixture", server: "https://new.example" }),
@@ -185,4 +186,6 @@ test("Ahrefs resends only temporary receipt failures with the same request body"
   assert.equal(requestBodies[7], requestBodies[8]);
   await assert.rejects(send(request, body), /cancelled/);
   assert.equal(requestBodies.length, 10);
+  await assert.rejects(send(request, body), /invalid receipt flag/);
+  assert.equal(requestBodies.length, 11);
 });

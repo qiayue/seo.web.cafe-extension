@@ -1223,7 +1223,7 @@ async function sendAhrefsReceipt(job, receipt) {
       await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
       continue;
     }
-    if (reply?.ok) return reply;
+    if (reply?.ok === true) return reply;
     throw new Error(reply?.error || "NEW 未确认收到 Ahrefs 回执");
   }
 }
