@@ -50,6 +50,12 @@
 
 使用说明：<https://seo.web.cafe/extension/>
 
+## 外链原页与 RSS 任务
+
+由 NEW 的外链发现规则派发。只在专用且已配对的采集浏览器勾选「接外链原页和 RSS 任务」，按 Chrome 提示授予可选的网页读取和网络控制权限。普通 HTML 和 RSS 在 Chrome 中无登录凭据地读取。需要页面渲染时，插件使用一个临时无痕窗口，需在扩展详情页允许扩展在无痕模式下运行。已有其他无痕窗口时，该次渲染会返回可重试的失败。
+
+插件只向 NEW 交回有大小限制的本次采集结果。Ahrefs 仍用原有专用开关和配对流程。正式采集使用隔离出站网络。
+
 ## 安装（本地加载，不上架商店）
 
 1. 下载本仓库：[下载 zip](https://github.com/qiayue/seo.web.cafe-extension/archive/HEAD.zip) 并解压，或 `git clone https://github.com/qiayue/seo.web.cafe-extension.git`

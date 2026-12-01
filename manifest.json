@@ -23,7 +23,7 @@
     "default_path": "sidepanel/sidepanel.html"
   },
   "permissions": ["sidePanel", "storage", "activeTab", "scripting", "alarms"],
-  "optional_permissions": ["tabs"],
+  "optional_permissions": ["tabs", "webRequest", "declarativeNetRequestWithHostAccess"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "host_permissions": ["https://trends.google.com/*", "https://seo.web.cafe/*", "https://new.web.cafe/*"],
   "background": {

@@ -70,6 +70,7 @@
     <p class="hint" id="agentState"></p>
     <label class="check"><input type="checkbox" id="agentOn" checked> 接远程任务（每分钟去 new.web.cafe 领一张，用这个浏览器里登录着的账号取数）</label>
     <label class="check"><input type="checkbox" id="agentAhrefsOn"> 接 Ahrefs 外链任务（使用当前登录的 Ahrefs 账号，结果交回 NEW）</label>
+    <label class="check"><input type="checkbox" id="agentBacklinkPagesOn"> 接外链原页和 RSS 任务（仅在专用采集浏览器开启）</label>
     <div class="btns">
       <button type="button" id="agentPollNow">现在去领一次</button>
       <button type="button" id="agentForget">断开</button>
@@ -106,6 +107,7 @@
   <script src="../lib/ahrefs-parse.js"></script>
   <script src="../lib/agent-jobs.js"></script>
   <script src="../lib/similarweb-nodes.js"></script>
+  <script src="../lib/backlink-browser-job.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 </html>

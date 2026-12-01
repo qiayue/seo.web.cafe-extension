@@ -23,9 +23,9 @@ check("权限只有这五个：侧边栏、存进行中的取数任务、点图�
 check("不申请 tabs / 全部网站 / 历史记录这类大权限", () => {
   assert.ok(!m.permissions.includes("tabs") && !m.permissions.includes("history"));
 });
-check("「读取标签页网址」（tabs）只作可选权限：用户在侧边栏点「自动跟随当前网页」时才要", () => {
-  assert.deepEqual(m.optional_permissions, ["tabs"]);
-  assert.ok(!m.permissions.includes("tabs"));
+check("跟随标签页与外链采集使用各自的可选权限", () => {
+  assert.deepEqual(m.optional_permissions, ["tabs", "webRequest", "declarativeNetRequestWithHostAccess"]);
+  assert.ok(m.optional_permissions.every(permission => !m.permissions.includes(permission)));
 });
 check("读 Ahrefs / 打开网页的站点权限都是可选的（运行时只申请要读的那一个网站；勾了「所有网站都允许」才要全部），装的时候不多问", () => {
   assert.deepEqual(m.optional_host_permissions, ["https://*/*", "http://*/*"]);

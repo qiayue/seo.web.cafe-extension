@@ -518,11 +518,12 @@
     return s < 60 ? s + " 秒前" : s < 3600 ? Math.round(s / 60) + " 分钟前" : Math.round(s / 3600) + " 小时前";
   }
   function renderAgent() {
-    chrome.storage.local.get(["agentToken", "agentOn", "agentAhrefsOn", "agentStatus", "agentAccount"]).then(function (r) {
+    chrome.storage.local.get(["agentToken", "agentOn", "agentAhrefsOn", "agentBacklinkPagesOn", "agentStatus", "agentAccount"]).then(function (r) {
       var st = r.agentStatus || {}, on = r.agentOn !== false;
       $("agentBox").hidden = !r.agentToken;
       $("agentOn").checked = on;
       $("agentAhrefsOn").checked = r.agentAhrefsOn === true;
+      $("agentBacklinkPagesOn").checked = r.agentBacklinkPagesOn === true;
       var lines = [];
       if (r.agentToken) {
         var who = r.agentAccount ? "（管理员 " + r.agentAccount + "）" : "";
@@ -536,13 +537,19 @@
   }
   renderAgent();
   setInterval(renderAgent, 5000);
-  chrome.storage.onChanged.addListener(function (changes, area) { if (area === "local" && (changes.agentStatus || changes.agentToken || changes.agentOn || changes.agentAhrefsOn || changes.agentAccount)) renderAgent(); });
+  chrome.storage.onChanged.addListener(function (changes, area) { if (area === "local" && (changes.agentStatus || changes.agentToken || changes.agentOn || changes.agentAhrefsOn || changes.agentBacklinkPagesOn || changes.agentAccount)) renderAgent(); });
   $("agentOn").addEventListener("change", function () { chrome.storage.local.set({ agentOn: $("agentOn").checked }); });
   $("agentAhrefsOn").addEventListener("change", function () { chrome.storage.local.set({ agentAhrefsOn: $("agentAhrefsOn").checked }); });
+  $("agentBacklinkPagesOn").addEventListener("change", async function () {
+    const enabled = this.checked &&
+      await chrome.permissions.request(self.BacklinkBrowserJob.PERMISSIONS).catch(() => false);
+    this.checked = enabled;
+    await chrome.storage.local.set({ agentBacklinkPagesOn: enabled });
+  });
   $("agentPollNow").addEventListener("click", function () { chrome.runtime.sendMessage({ type: "agent:poll" }).catch(function () {}); setTimeout(renderAgent, 1500); });
   $("agentForget").addEventListener("click", function () {
     // 只清插件这边；new.web.cafe 后台那边也点一下「断开」，令牌才彻底作废
-    chrome.storage.local.remove(["agentToken", "agentStatus", "agentAccount", "agentAhrefsOn"]);
+    chrome.storage.local.remove(["agentToken", "agentStatus", "agentAccount", "agentAhrefsOn", "agentBacklinkPagesOn"]);
   });
 
   // Similarweb 地址：远程任务里只写「Similarweb + 路径」，域名用这里填的（默认官方；用共享账号就填镜像站）
