@@ -22,7 +22,7 @@
   $("allow").addEventListener("click", function () {
     // 勾了「所有网站都允许」：一次要 http / https 全部；不勾只要这一个网站
     var origins = kind === "page" && $("allSites").checked ? ["https://*/*", "http://*/*"] : [origin + "/*"];
-    chrome.permissions.request({ origins: origins }).then(function (granted) {
+    self.BacklinkBrowserJob.requestLegacyAccess(chrome, origins).then(function (granted) {
       if (granted) { show("已允许，正在回到对话页接着读…", "ok"); chrome.runtime.sendMessage({ type: "ahrefs:allowed" }).catch(function () {}); }
       else show("Chrome 那边没有允许。可以再点一次；不想让插件读，就点「不允许」。", "err");
     }, function (e) { show("没能请求权限：" + ((e && e.message) || e), "err"); });

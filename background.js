@@ -36,6 +36,9 @@ var R = self.GefeiPageRead;
 var G = self.GefeiAgentJobs;
 var AB = self.GefeiAhrefsBacklinkJob;
 var BB = self.BacklinkBrowserJob;
+function legacyOriginAccess(origins) {
+  return BB.legacyAccess(chrome, origins);
+}
 
 var SITE_ORIGIN = "https://seo.web.cafe";
 var JOB_TIMEOUT_MS = 45000;     // 页面那边 60 秒放弃，这里先放弃、把原因说清楚
@@ -137,7 +140,7 @@ function startAhrefsJob(msg, from) {
   var target = A.normTarget(msg.target);
   if (!target) return Promise.reject(new Error("要看的网站不像域名：" + String(msg.target || "").slice(0, 60)));
   return ahrefsBase().then(function (base) {
-    return chrome.permissions.contains({ origins: [base + "/*"] }).then(function (ok) {
+    return legacyOriginAccess([base + "/*"]).then(function (ok) {
       if (!ok) return waitForAllow(msg, from, base, target);
       return ensureAhrefsScripts().then(function () { return openAhrefsJob(msg, from, base, target); });
     });
@@ -230,7 +233,7 @@ function endAllow(allowTabId, granted, why) {
 function onAllowGranted() {
   return loadAllows().then(function (allows) {
     Object.keys(allows).forEach(function (k) {
-      chrome.permissions.contains({ origins: [allows[k].base + "/*"] }).then(function (ok) { if (ok) endAllow(Number(k), true); }, function () {});
+      legacyOriginAccess([allows[k].base + "/*"]).then(function (ok) { if (ok) endAllow(Number(k), true); }, function () {});
     });
   });
 }
@@ -430,7 +433,7 @@ function startPageJob(msg, from) {
   // 演示模式（0.14.0 起）：只接对话页发来的、只演谷歌搜索和站点出词；同一个演示标签页一直用、放在前台、读完不关
   var show = msg.show ? R.normShow(msg.show) : null;
   if (show && (from.agent || from.panel || !R.showAllowed(url))) return Promise.reject(new Error("插件只演示谷歌搜索和 seo.web.cafe/sitekw 两种页面"));
-  return chrome.permissions.contains({ origins: [origin + "/*"] }).then(function (ok) {
+  return legacyOriginAccess([origin + "/*"]).then(function (ok) {
     if (!ok) return waitForAllow(msg, from, origin, url, "page");
     var host = new URL(url).host;
     return serial(function () {
@@ -718,7 +721,7 @@ function startRemoteJob(msg, from) {
   pending.promise = loadJobs().then(function (jobs) {
     checkCancelled();
     if (Object.keys(jobs).some(function (k) { return jobs[k].requestId === msg.requestId; })) return;
-    return chrome.permissions.contains({ origins: [origin + "/*"] }).then(function (ok) {
+  return legacyOriginAccess([origin + "/*"]).then(function (ok) {
       checkCancelled();
       if (!ok) return waitForAllow(msg, from, origin, msg.url, "page");
       var ready = msg.kind === "capture" ? ensureCaptureScripts() : Promise.resolve(true);
@@ -1088,7 +1091,7 @@ function siteBases() {
 function ensureCaptureScripts() {
   return siteBases().then(function (bases) {
     var all = Object.keys(bases).map(function (k) { return bases[k] + "/*"; });
-    return Promise.all(all.map(function (o) { return chrome.permissions.contains({ origins: [o] }).catch(function () { return false; }); })).then(function (oks) {
+    return Promise.all(all.map(function (o) { return legacyOriginAccess([o]).catch(function () { return false; }); })).then(function (oks) {
       var origins = all.filter(function (o, i) { return oks[i]; });
       return chrome.scripting.getRegisteredContentScripts({ ids: CAPTURE_IDS }).then(function (regs) {
         var same = regs.length === CAPTURE_IDS.length && regs.every(function (r) { return (r.matches || []).join() === origins.join(); });
@@ -1134,6 +1137,7 @@ function agentApi(method, body, supportsAhrefsBacklinks, supportsBacklinkPages) 
     if (!c.token) throw new Error("还没连接 new.web.cafe");
     return fetch(c.server + "/api/ext-agent/jobs", {
       method: method, cache: "no-store",
+      ...(body?.stage === "backlink_page" ? { redirect: "error" } : {}),
       headers: Object.assign({ Authorization: "Bearer " + c.token, "X-Ext-Version": chrome.runtime.getManifest().version }, body ? { "Content-Type": "application/json" } : {},
         supportsAhrefsBacklinks ? { "X-Ext-Ahrefs-Backlinks": "1", "X-Ext-Ahrefs-Gate": "1" } : {},
         supportsBacklinkPages ? { "X-Ext-Backlink-Public-Pages": "1" } : {}),
@@ -1216,7 +1220,7 @@ async function agentAhrefsOrigin() {
   const base = await ahrefsBase();
   const origin = new URL(base).origin;
   return origin.startsWith("https://") &&
-    await chrome.permissions.contains({ origins: [origin + "/*"] }).catch(() => false) ? origin : "";
+    await legacyOriginAccess([origin + "/*"]).catch(() => false) ? origin : "";
 }
 
 async function sendAhrefsReceipt(job, receipt) {
@@ -1300,6 +1304,12 @@ chrome.alarms.onAlarm.addListener(function (a) { if (a.name === AGENT_ALARM) age
 agentSetup().then(function (on) { if (on) agentPoll(); });
 chrome.storage.onChanged.addListener(function (changes, area) {
   if (area !== "local") return;
+  if ((changes.agentBacklinkPagesOn && changes.agentBacklinkPagesOn.newValue !== true) ||
+      (changes.agentToken && !changes.agentToken.newValue)) BB.releasePublicAccess(chrome).catch(() => {});
+  if (changes.backlinkPublicGrant) {
+    ensureCaptureScripts();
+    ensureAhrefsScripts().then(onAllowGranted);
+  }
   if (changes.agentToken || changes.agentOn) agentSetup().then(function (on) { if (on) agentPoll(); });
   else if (changes.agentAhrefsOn?.newValue === true || changes.agentBacklinkPagesOn?.newValue === true) agentPoll();
   var siteKeys = Object.keys(G.SITES).map(function (k) { return G.SITES[k].storeKey; });
@@ -1314,7 +1324,7 @@ var AHREFS_IDS = ["gefei-ahrefs-main", "gefei-ahrefs-bridge"];
 function ensureAhrefsScripts() {
   return ahrefsBase().then(function (base) {
     var origins = [base + "/*"];
-    return chrome.permissions.contains({ origins: origins }).then(function (ok) {
+    return legacyOriginAccess(origins).then(function (ok) {
       return chrome.scripting.getRegisteredContentScripts({ ids: AHREFS_IDS }).then(function (regs) {
         var same = regs.length === AHREFS_IDS.length && regs.every(function (r) { return r.matches && r.matches.join() === origins.join(); });
         if (ok && same) return true;

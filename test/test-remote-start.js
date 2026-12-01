@@ -23,6 +23,7 @@ function harness(options={}){
     logActivity(){},fromLabel:()=> 'cloud',agentStatus(){},agentConf:async()=>({token:'synthetic',on:true}),
     agentDone:async(requestId,result)=>posts.push({requestId,...result}),
     agentApi:async(method)=>{if(method==='GET'){gets++;return{ok:true,jobs:[]}}return options.cancelledReply?{cancelled:true}:{ok:true}},
+    legacyOriginAccess:async()=>options.permission!==false, BB:{enabled:async()=>false},
     G:{},self:{GefeiSimilarwebNodes:{BASE:N.BASE,prepare:async(api,config,prepareOptions)=>{
       prepares++;events.push('prepare');
       if(options.prepare)return options.prepare({context,prepareOptions,advance:ms=>{now+=ms}});

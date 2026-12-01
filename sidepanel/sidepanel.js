@@ -444,7 +444,7 @@
   }
   function ahrefsPermState() {
     var host = ahrefsBase.replace(/^https:\/\//, "");
-    chrome.permissions.contains({ origins: [ahrefsBase + "/*"] }).then(function (ok) {
+    self.BacklinkBrowserJob.legacyAccess(chrome, [ahrefsBase + "/*"]).then(function (ok) {
       $("ahrefsAllow").hidden = ok;
       $("ahrefsAllow").textContent = "允许读 " + host + " 的数据";
       $("ahrefsPerm").textContent = ok
@@ -453,7 +453,7 @@
     }, function () {});
   }
   $("ahrefsAllow").addEventListener("click", function () {
-    chrome.permissions.request({ origins: [ahrefsBase + "/*"] }).then(ahrefsPermState, ahrefsPermState);
+    self.BacklinkBrowserJob.requestLegacyAccess(chrome, [ahrefsBase + "/*"]).then(ahrefsPermState, ahrefsPermState);
   });
   chrome.storage.local.get("ahrefsBase").then(function (r) { ahrefsBase = normBase(r.ahrefsBase) || AHREFS_DEFAULT; showBase(); }, showBase);
   $("saveAhrefs").addEventListener("click", function () {
@@ -541,8 +541,7 @@
   $("agentOn").addEventListener("change", function () { chrome.storage.local.set({ agentOn: $("agentOn").checked }); });
   $("agentAhrefsOn").addEventListener("change", function () { chrome.storage.local.set({ agentAhrefsOn: $("agentAhrefsOn").checked }); });
   $("agentBacklinkPagesOn").addEventListener("change", async function () {
-    const enabled = this.checked &&
-      await chrome.permissions.request(self.BacklinkBrowserJob.PERMISSIONS).catch(() => false);
+    const enabled = this.checked && await self.BacklinkBrowserJob.requestPublicAccess(chrome).catch(() => false);
     this.checked = enabled;
     await chrome.storage.local.set({ agentBacklinkPagesOn: enabled });
   });
@@ -559,7 +558,7 @@
     $("similarwebNodeBox").hidden = swBase !== self.GefeiSimilarwebNodes.BASE;
     var host = swBase.replace(/^https:\/\//, "");
     $("similarwebBase").value = swBase === SW.defaultBase ? "" : swBase;
-    chrome.permissions.contains({ origins: [swBase + "/*"] }).then(function (ok) {
+    self.BacklinkBrowserJob.legacyAccess(chrome, [swBase + "/*"]).then(function (ok) {
       $("similarwebAllow").hidden = ok;
       $("similarwebAllow").textContent = "允许读 " + host + " 的数据";
       $("similarwebPerm").textContent = ok
@@ -569,7 +568,7 @@
   }
   chrome.storage.local.get(SW.storeKey).then(function (r) { swBase = G.normBase(r[SW.storeKey], SW.defaultBase) || SW.defaultBase; swPermState(); }, swPermState);
   $("similarwebAllow").addEventListener("click", function () {
-    chrome.permissions.request({ origins: [swBase + "/*"] }).then(swPermState, swPermState);
+    self.BacklinkBrowserJob.requestLegacyAccess(chrome, [swBase + "/*"]).then(swPermState, swPermState);
   });
   $("saveSimilarweb").addEventListener("click", function () {
     var b = G.normBase($("similarwebBase").value, SW.defaultBase);
@@ -591,7 +590,7 @@
     try { order = self.GefeiSimilarwebNodes.nodeOrder($("similarwebNodes").value).join(","); }
     catch (e) { $("similarwebNodeState").textContent = e.message; return; }
     var on = $("similarwebNodeMode").checked;
-    var allowed = on ? chrome.permissions.request({ origins: ["https://dash.3ue.com/*", "https://sim.3ue.com/*"] }) : Promise.resolve(true);
+    var allowed = on ? self.BacklinkBrowserJob.requestLegacyAccess(chrome, ["https://dash.3ue.com/*", "https://sim.3ue.com/*"]) : Promise.resolve(true);
     allowed.then(function (ok) {
       if (!ok) { $("similarwebNodeState").textContent = "未授权，节点设置未保存。"; return; }
       return chrome.storage.local.set({ similarwebNodeMode: on, similarwebNodes: order }).then(function () {

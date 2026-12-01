@@ -157,6 +157,7 @@ async function adapter(mode,base='https://sim.3ue.com',kind='capture') {
   const context={URL,Date,Number,Object,Promise,setTimeout(){},scheduleCaptureCheck(){},INITIAL_CAPTURE_RELOAD_MS:15,AWAKE_MARK:'',JOB_TIMEOUT_MS:100,FOREGROUND_AFTER_MS:10,
     self:{GefeiSimilarwebNodes:Nmock},serial:async cb=>cb(),loadJobs:async()=>jobs,saveJobs:async()=>{events.push('save')},
     logActivity(){},fromLabel(){return'cloud'},ensureCaptureScripts:async()=>{events.push('scripts')},waitForAllow:async()=>{throw Error('unexpected permission prompt')},
+    legacyOriginAccess:async()=>true,
     chrome:{permissions:{contains:async()=>true},storage:{local:{get:async()=>({similarwebNodeMode:mode})},session:{get:async()=>({})}},
       tabs:{query:async()=>[{id:10}],create:async()=>{events.push('create');return{id:45}},get:async id=>({id}),
         sendMessage:async id=>{assert.ok(jobs[id]);events.push('arm');return{ok:true}},update:async id=>{assert.ok(jobs[id]);events.push('navigate')},reload:async()=>{throw Error('must not race a reload with navigation')},remove:async()=>{events.push('remove')}}},
