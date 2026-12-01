@@ -1,9 +1,12 @@
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
 const test = require("node:test");
 const source = require("../lib/backlink-browser-job");
 
 test("public jobs accept ordinary HTTP URLs and reject session, LAN and provider URLs", () => {
   assert.equal(source.pageUrl("https://example.com/comments/#reader").href, "https://example.com/comments/");
+  assert.equal(source.pageUrl("https://example.com/comments/#reader", true).hash, "#reader");
   for (const url of [
     "http://localhost/", "http://127.0.0.1/", "http://[::1]/", "http://box.lan/", "https://example.com:8123/",
     "https://u:p@example.com/", "https://new.web.cafe/", "https://example.3ue.com/", "file:///tmp/local",
@@ -61,4 +64,20 @@ test("public-page grants cannot authorize a different capability and release pre
   assert.equal(await source.legacyAccess(browser, ["https://app.ahrefs.com/*"]), true);
   await source.releasePublicAccess(browser);
   assert.deepEqual(permission, { origins: ["https://pro.similarweb.com/*", "https://app.ahrefs.com/*"], permissions: ["storage"] });
+});
+
+test("a missing directory target does not hide other visible entries", () => {
+  const script = readFileSync(require.resolve("../lib/backlink-browser-job"), "utf8");
+  const body = script.slice(script.indexOf("function extractRendered"), script.indexOf("async function render"));
+  const link = { protocol: "https:", href: "https://example.com/#entry", getAttribute: () => null };
+  const clone = { querySelectorAll: () => [], outerHTML: "<html>Directory</html>" };
+  const document = {
+    title: "Directory", body: { innerText: "Directory entries" }, contentType: "text/html",
+    documentElement: { cloneNode: () => clone }, querySelector: () => null, querySelectorAll: () => [link],
+  };
+  const render = runInNewContext("(" + body.trim() + ")", { document, URL,
+    performance: { getEntriesByType: () => [{ responseStatus: 200 }] },
+    getComputedStyle: () => ({ display: "block", visibility: "visible" }) });
+  assert.equal(render({ directory: true, snapshot: true,
+    targets: ["https://example.com/#entry", "https://example.net/#missing"] }).incomplete, false);
 });
