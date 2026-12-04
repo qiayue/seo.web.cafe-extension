@@ -469,6 +469,7 @@ function schedulePagePoll(tabId) {
             var j = jobs2[tabId];
             if (!j) return null;
             j.polls = (j.polls || 0) + 1;
+            j.noAccessPolls = page && page.noAccess ? (j.noAccessPolls || 0) + 1 : 0;
             var settled = Date.now() >= (j.loadedAt || j.startedAt) + (j.minMs || 0);
             var stable = page && page.textChars > 0 && page.textChars === j.lastLen && !page.challenge && !page.busy && settled;
             j.lastLen = page ? page.textChars : -1;
@@ -485,9 +486,11 @@ function schedulePagePoll(tabId) {
         var waited = Date.now() - (st.job.loadedAt || st.job.startedAt);
         // 演示模式：读完了先演一会儿（字幕 + 高亮 + 慢慢滚），再交回去
         if (st.job.show && !st.job.shown && (st.stable || waited >= (st.job.maxMs || PAGE_MAX_MS))) return runShow(tabId);
-        // 要做动作的：页面读完了再动手（没登录就不动手，直接交回去让对话页说「要先登录」）
-        if (st.job.action && (st.stable || waited >= PAGE_MAX_MS) && !(st.page && st.page.login)) return runPageAction(tabId);
-        if (st.stable || (st.page && (st.page.login || st.page.canvas) && st.job.polls >= 2) || waited >= (st.job.maxMs || PAGE_MAX_MS)) return finishPage(tabId, false);
+        // GSC「无权访问此资源」页（0.15.2 起）：连着两次都是它就交回（加载条可能一直挂着，别当它没渲染完白等）
+        var noAccess = !!(st.page && st.page.noAccess && st.job.noAccessPolls >= 2);
+        // 要做动作的：页面读完了再动手（没登录 / 没权限就不动手，直接交回去让对话页说清楚）
+        if (st.job.action && (st.stable || waited >= PAGE_MAX_MS) && !(st.page && (st.page.login || st.page.noAccess))) return runPageAction(tabId);
+        if (st.stable || noAccess || (st.page && (st.page.login || st.page.canvas) && st.job.polls >= 2) || waited >= (st.job.maxMs || PAGE_MAX_MS)) return finishPage(tabId, false);
         if (st.job.polls === 1) notify(st.job, "reading", "读到页面了，等它渲染完…");
         schedulePagePoll(tabId);
       });
@@ -531,7 +534,13 @@ function inspectSearchPoll(tabId, job) {
         return patch({ typedAt: Date.now(), steps: ["type"] }).then(function () { schedulePagePoll(tabId); });
       }
       if (since >= INSPECT_BOX_WAIT_MS) return fail("nobox"); // 页面上找不到「检查…中的任何网址」那个搜索框
-      schedulePagePoll(tabId);
+      // 没有搜索框，可能是「无权访问此资源」页（0.15.2 起）：那一页永远不会有搜索框，读一下，是就立刻交回去，别白等 20 秒
+      return chrome.scripting.executeScript({ target: { tabId: tabId }, func: R.extractPage, args: [R.MAX_TEXT, 0, "", ""] })
+        .then(function (res) { return res && res[0] && res[0].result; }, function () { return null; })
+        .then(function (page) {
+          if (page && page.noAccess) return patch({ searchFail: "noaccess", page: page }).then(function () { return finishPage(tabId, false); });
+          schedulePagePoll(tabId);
+        });
     });
   }
   return exec("check").then(function (r) {
@@ -634,7 +643,7 @@ function finishPage(tabId, timedOut) {
     if (!job) return;
     // 网址检查（0.15.0）：告诉对话页搜索那一步成没成；没成的带回页面结构（服务器记下来，GSC 再改版时一眼看出改了什么）
     var search = job.inspect ? { inspectSearch: job.inspected ? { state: "ok" } : { state: job.searchFail || (timedOut ? "timeout" : "stuck"), steps: job.steps || [], diag: job.searchDiag || null } } : {};
-    if (job.page) return finish(tabId, { ok: true, data: Object.assign({ kind: "page", url: job.url }, job.page, search, job.action ? { action: job.action, actionResult: job.actionResult || { state: timedOut ? "timeout" : "notrun", text: "" } } : {}) }, !!(job.page.login || job.page.challenge || (job.inspect && !job.inspected)));
+    if (job.page) return finish(tabId, { ok: true, data: Object.assign({ kind: "page", url: job.url }, job.page, search, job.action ? { action: job.action, actionResult: job.actionResult || { state: timedOut ? "timeout" : "notrun", text: "" } } : {}) }, !!(job.page.login || job.page.challenge || (job.inspect && !job.inspected && !job.page.noAccess)));
     return finish(tabId, { ok: false, error: (timedOut ? (JOB_TIMEOUT_MS / 1000) + " 秒内" : "") + "页面没加载出来——已把那个标签页切到前台，看一眼就知道" }, true);
   });
 }
