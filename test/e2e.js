@@ -172,6 +172,14 @@ const gscHome = (rid, prefix = "") => `<!doctype html><html lang="zh-CN"><meta c
   }
 </script></body></html>`;
 
+// 假的 GSC「无权访问此资源」页（0.15.2，哥飞 2026-12-04 实拍）：resource_id 带 noaccess 时，GSC 下面任何一页都是它。
+// 故意做成最难认的样子：顶上的加载条一直转、<main> 里只有导航（200 字以上），那句话在 <main> 外面——老插件读不到那句话、还会白等 25 秒
+const gscNoAccessPage = (rid) => `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Search Console</title><body>
+<header><div role="progressbar" style="width:200px;height:4px;background:#1a73e8"></div></header>
+<main><nav>${"概述 效果 网址检查 网页 视频页 站点地图 移除 体验 核心网页指标 HTTPS 增强功能 安全与人工处置措施 链接 设置 ".repeat(4)}</nav></main>
+<div id="err"><h2>糟糕！您无权访问此资源</h2><p>当前登录身份</p><p>someone@example.com</p><p>资源</p><p>${rid.replace(/^sc-domain:/, "https://")}/</p><div role="button">验证您的所有权</div></div>
+</body></html>`;
+
 // 本机假站：按 Host 分发。证书现生成（自签，浏览器那边用 --ignore-certificate-errors 放行），不进仓库
 function makeCert(dir) {
   try {
@@ -227,6 +235,7 @@ function handle(req, res) {
   }
   if (host === "other.example") return send(200, "text/html", "<title>Other</title><main>other site</main>");
   if (host === "search.google.com") {
+    if (/^(\/u\/\d+)?\/search-console(\/|$)/.test(u.pathname) && /noaccess/.test(u.searchParams.get("resource_id") || "")) return send(200, "text/html; charset=utf-8", gscNoAccessPage(u.searchParams.get("resource_id")));
     const home = u.pathname.match(/^(\/u\/\d+)?\/search-console\/?$/);
     if (home) return send(200, "text/html; charset=utf-8", gscHome(u.searchParams.get("resource_id") || "", home[1] || ""));
     return send(404, "text/html; charset=utf-8", "<title>Error 404</title>404. 出现了错误。在此服务器上找不到请求的网址。");
@@ -726,6 +735,20 @@ const HOSTS = ["trends.google.com", "www.google.com", "seo.web.cafe", "evil.exam
         gn && (gn.error || JSON.stringify(gn.data.inspectSearch).slice(0, 200)));
       const bad = await inspect("b5".repeat(16), "sc-domain:aisong.org", "javascript:alert(1)");
       check("要检查的不是 http(s) 网址：插件不做", bad && bad.ok === false && /不做这个网址检查/.test(bad.error), bad && bad.error);
+      // GSC「无权访问此资源」页（0.15.2）：认出来立刻交回，整页的字带回去（那句话在 <main> 外面），加载条一直转也不白等
+      let t0 = Date.now();
+      const na = await readPage("b7".repeat(16), "https://search.google.com/u/1/search-console/performance/search-analytics?resource_id=sc-domain%3Anoaccess.example");
+      const naMs = Date.now() - t0;
+      check("无权访问页：几秒内交回、标上 noAccess，读到「无权访问此资源」和当前登录身份（老插件白等 25 秒、也读不到那句话）",
+        na && na.ok && na.data.noAccess === true && /无权访问此资源/.test(na.data.text) && /当前登录身份/.test(na.data.text) && naMs < 12000, naMs + "ms " + (na && (na.error || na.data.text.slice(0, 80))));
+      t0 = Date.now();
+      const ni = await inspect("b8".repeat(16), "sc-domain:noaccess.example", "https://noaccess.example/a/", "gsc_request_indexing", 90000, 2);
+      const niMs = Date.now() - t0;
+      check("无权访问页上做网址检查 / 请求编入索引：不等 20 秒找搜索框、不点按钮，几秒内交回 noaccess",
+        ni && ni.ok && ni.data.noAccess === true && ni.data.inspectSearch && ni.data.inspectSearch.state === "noaccess" && ni.data.actionResult && ni.data.actionResult.state === "notrun" && niMs < 12000,
+        niMs + "ms " + (ni && (ni.error || JSON.stringify(ni.data.inspectSearch).slice(0, 120) + " " + JSON.stringify(ni.data.actionResult))));
+      await new Promise((r) => setTimeout(r, 400));
+      check("无权访问页读完就关掉（不切到前台打扰用户：网站会接着去下一个账号找）", gscTabs().length === 0, gscTabs().map((p) => p.url()).join());
       for (const p of gscTabs()) await p.close();
 
       // 侧边栏调试：用浏览器读上面这个网址，显示读到了什么（发样本给开发者就靠它）
